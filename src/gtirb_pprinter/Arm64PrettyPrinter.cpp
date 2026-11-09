@@ -616,6 +616,20 @@ void Arm64PrettyPrinter::printOperand(std::ostream& os,
 void Arm64PrettyPrinter::printSymExprPrefix(std::ostream& OS,
                                             const gtirb::SymAttributeSet& Attrs,
                                             bool /* IsNotBranch */) {
+  if (Attrs.count(gtirb::SymAttribute::TPREL)) {
+    // Thread-local Initial-Exec (through the GOT) and Local-Exec operands.
+    // MOVZ/MOVK groups are printed by printOpImmediate. The high add's
+    // "lsl #12" is implied by :tprel_hi12: and is not printed.
+    if (Attrs.count(gtirb::SymAttribute::GOT)) {
+      OS << (Attrs.count(gtirb::SymAttribute::LO12) ? ":gottprel_lo12:"
+                                                     : ":gottprel:");
+    } else if (Attrs.count(gtirb::SymAttribute::HI12)) {
+      OS << ":tprel_hi12:";
+    } else if (Attrs.count(gtirb::SymAttribute::LO12)) {
+      OS << ":tprel_lo12_nc:";
+    }
+    return;
+  }
   if (Attrs.count(gtirb::SymAttribute::GOT)) {
     if (Attrs.count(gtirb::SymAttribute::LO12)) {
       OS << ":got_lo12:";
@@ -775,10 +789,12 @@ void Arm64PrettyPrinter::printOpImmediate(
                        s->Attributes.count(gtirb::SymAttribute::G3);
 
     if (hasAbsGroup) {
+      // A TP offset built by MOVZ/MOVK (Initial-Exec relaxed by the linker).
+      bool Tprel = s->Attributes.count(gtirb::SymAttribute::TPREL);
       if (s->Attributes.count(gtirb::SymAttribute::G0))
-        os << "#:abs_g0_nc:";
+        os << (Tprel ? "#:tprel_g0_nc:" : "#:abs_g0_nc:");
       else if (s->Attributes.count(gtirb::SymAttribute::G1))
-        os << "#:abs_g1_nc:";
+        os << (Tprel ? "#:tprel_g1:" : "#:abs_g1_nc:");
       else if (s->Attributes.count(gtirb::SymAttribute::G2))
         os << "#:abs_g2_nc:";
       else // G3 is always the highest group, no _nc needed.

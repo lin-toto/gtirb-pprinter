@@ -25,6 +25,8 @@ class TlsModifierTest(unittest.TestCase):
     def relocations(self, isa, cases, binutils):
         """Print one code block whose instructions carry 'cases' attributes, assemble it, return its relocations."""
         ir, module = create_test_module(file_format=gtirb.Module.FileFormat.ELF, isa=isa)
+        if isa == gtirb.Module.ISA.ValidButUnsupported:
+            module.aux_data["archInfo"] = gtirb.AuxData(type_name="mapping<string,string>", data={"ISA": "RISCV64"})
         _, interval = add_text_section(module)
         add_code_block(interval, b"".join(code for code, _ in cases))
         tls = gtirb.Symbol("tls_var", payload=gtirb.ProxyBlock(module=module), module=module)
@@ -56,6 +58,18 @@ class TlsModifierTest(unittest.TestCase):
             "R_AARCH64_TLSLE_ADD_TPREL_HI12", "R_AARCH64_TLSLE_ADD_TPREL_LO12_NC",
             "R_AARCH64_TLSLE_MOVW_TPREL_G1", "R_AARCH64_TLSLE_MOVW_TPREL_G0_NC",
             "R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21", "R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"], asm)
+
+    @unittest.skipUnless(shutil.which("riscv64-linux-gnu-as"), "requires RISC-V binutils")
+    def test_riscv64(self):
+        cases = [
+            (b"\x17\x05\x00\x00", {A.GOT, A.TPREL}),   # auipc a0, 0
+            (b"\x83\x25\x02\x00", {A.TPREL, A.LO}),    # lw a1, 0(tp)
+            (b"\x23\x20\xb2\x00", {A.TPREL, A.LO}),    # sw a1, 0(tp)
+            (b"\x13\x05\x02\x00", {A.TPREL, A.LO}),    # addi a0, tp, 0
+        ]
+        asm, relocations = self.relocations(gtirb.Module.ISA.ValidButUnsupported, cases, "riscv64-linux-gnu-")
+        self.assertEqual(relocations, ["R_RISCV_TLS_GOT_HI20", "R_RISCV_TPREL_LO12_I", "R_RISCV_TPREL_LO12_S",
+                                       "R_RISCV_TPREL_LO12_I"], asm)
 
 
 if __name__ == "__main__":

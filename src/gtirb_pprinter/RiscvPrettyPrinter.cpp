@@ -1439,7 +1439,9 @@ void RiscvPrettyPrinter::printSymExprPrefix(
     std::ostream& OS, const gtirb::SymAttributeSet& Attrs,
     bool /* IsNotBranch */) {
   if (Attrs.count(gtirb::SymAttribute::GOT)) {
-    OS << "%got_pcrel_hi(";
+    // A TPREL GOT slot is an Initial-Exec thread-local reference.
+    OS << (Attrs.count(gtirb::SymAttribute::TPREL) ? "%tls_ie_pcrel_hi("
+                                                    : "%got_pcrel_hi(");
   } else if (Attrs.count(gtirb::SymAttribute::TLSGD)) {
     OS << "%tls_gd_pcrel_hi(";
   } else if (Attrs.count(gtirb::SymAttribute::HI)) {

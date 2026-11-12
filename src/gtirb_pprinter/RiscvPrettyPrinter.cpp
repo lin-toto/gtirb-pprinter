@@ -496,6 +496,8 @@ void RiscvPrettyPrinter::collectTargetLabels() {
 }
 
 void RiscvPrettyPrinter::validatePcrelAnchors() const {
+  const auto* RelocationBacked =
+      module.getAuxData<gtirb::schema::RiscvRelocationBackedPcrelAnchors>();
   cs_option(this->csHandle, CS_OPT_DETAIL, CS_OPT_ON);
   auto Decode = [&](const gtirb::ByteInterval& Interval, uint64_t Offset) {
     cs_insn* Insn = nullptr;
@@ -566,9 +568,13 @@ void RiscvPrettyPrinter::validatePcrelAnchors() const {
                                SAC->Sym->getName());
     }
     const cs_riscv& HighDetail = HighInsn->detail->riscv;
+    // Retained ELF pairs can spill/reload the AUIPC value into another register.
+    // Only complete, producer-proven groups may relax register equality.
     if (HighDetail.op_count < 1 ||
         HighDetail.operands[0].type != RISCV_OP_REG ||
-        Source != HighDetail.operands[0].reg || Source == RISCV_REG_X0) {
+        Source == RISCV_REG_X0 ||
+        (Source != HighDetail.operands[0].reg &&
+         !(RelocationBacked && RelocationBacked->count(SAC->Sym->getUUID())))) {
       throw std::runtime_error("RISC-V PC-relative LO source register does not match AUIPC: " +
                                SAC->Sym->getName());
     }

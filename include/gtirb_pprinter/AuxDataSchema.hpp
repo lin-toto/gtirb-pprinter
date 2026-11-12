@@ -112,6 +112,12 @@ struct ArchInfo {
   typedef std::map<std::string, std::string> Type;
 };
 
+/// HI anchor symbols whose entire LO group has original retained ELF proof.
+struct RiscvRelocationBackedPcrelAnchors {
+  static constexpr const char* Name = "riscvRelocationBackedPcrelAnchors";
+  typedef std::set<gtirb::UUID> Type;
+};
+
 /// \brief Auxiliary data representing the export table of a PE file.
 struct ExportEntries {
   static constexpr const char* Name = "peExportEntries";

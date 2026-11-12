@@ -17,6 +17,54 @@ from pprinter_helpers import PPrinterTest, run_asm_pprinter
 
 
 class RiscvInstructionsTest(PPrinterTest):
+    def test_retained_pcrel_spill_reload(self):
+        """Only a proven anchor allows a different register after spill/reload."""
+        for proof, same_register in (("exact", False), ("absent", False),
+                                     ("other", False), ("absent", True)):
+            for padding in (0, 64):
+                with self.subTest(proof=proof, same_register=same_register, padding=padding):
+                    ir, module = create_test_module(
+                        gtirb.Module.FileFormat.ELF, gtirb.Module.ISA.ValidButUnsupported)
+                    module.aux_data["archInfo"] = gtirb.AuxData(
+                        {"ISA": "RISCV64"}, "mapping<string,string>")
+                    _, text = add_text_section(module, address=0x10000)
+                    entry = add_code_block(text, bytes.fromhex("130101ff"))  # sp -= 16
+                    gtirb.Symbol("_start", payload=entry, module=module)
+                    module.entry_point = entry
+                    # auipc t0; sd t0,0(sp); ld t1,0(sp)
+                    high = add_code_block(text, bytes.fromhex("97020000 23305100 03330100"))
+                    anchor = gtirb.Symbol("retained_anchor", payload=high, module=module)
+                    load = add_code_block(text, bytes.fromhex(
+                        "03a50200" if same_register else "03250300"))
+                    store = add_code_block(text, bytes.fromhex(
+                        "23a0a200" if same_register else "2320a300"))
+                    # a0 -= 37; sp += 16; exit(a0)
+                    add_code_block(text, bytes.fromhex("1305b5fd 13010101 9308d005 73000000"))
+                    if padding:
+                        add_code_block(text, bytes.fromhex("13000000") * padding)
+                    flags = {gtirb.Section.Flag.Readable, gtirb.Section.Flag.Writable,
+                             gtirb.Section.Flag.Loaded, gtirb.Section.Flag.Initialized}
+                    _, data = add_section(module, ".data", address=0x20000, flags=flags)
+                    value = add_data_block(data, (37).to_bytes(4, "little"))
+                    target = gtirb.Symbol("value", payload=value, module=module)
+                    attrs = gtirb.SymbolicExpression.Attribute
+                    text.symbolic_expressions[high.offset] = gtirb.SymAddrConst(
+                        0, target, {attrs.HI, attrs.PCREL})
+                    for block in (load, store):
+                        text.symbolic_expressions[block.offset] = gtirb.SymAddrConst(
+                            0, anchor, {attrs.LO, attrs.PCREL})
+                    if proof != "absent":
+                        module.aux_data["riscvRelocationBackedPcrelAnchors"] = gtirb.AuxData(
+                            {anchor if proof == "exact" else target}, "set<UUID>")
+                    if proof != "exact" and not same_register:
+                        with self.assertRaises(subprocess.CalledProcessError) as failure:
+                            run_asm_pprinter(ir)
+                        self.assertIn(b"source register does not match AUIPC", failure.exception.output)
+                    else:
+                        asm = ".option norvc\n" + run_asm_pprinter(ir)
+                        self.assertIn("%pcrel_lo(retained_anchor)", asm)
+                        self.assertEqual(self._run_static_assembly(asm, 64), 0)
+
     def _run_static_assembly(self, asm, bits):
         tools = ("riscv64-linux-gnu-as", "riscv64-linux-gnu-ld",
                  f"qemu-riscv{bits}")

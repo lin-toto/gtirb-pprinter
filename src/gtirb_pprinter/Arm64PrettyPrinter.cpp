@@ -489,6 +489,17 @@ void Arm64PrettyPrinter::printOperandList(std::ostream& os,
     }
   }
 
+  // Capstone omits SHLL's fixed shift from its detailed operands. GNU as
+  // requires it explicitly: the shift is the source element width, also
+  // for SHLL2. Do not append it if a decoder already supplies the operand.
+  if ((inst.id == AARCH64_INS_SHLL || inst.id == AARCH64_INS_SHLL2) &&
+      opCount == 2) {
+    const unsigned int ElementBits = detail.operands[1].vas & 0xff;
+    if (ElementBits == 8 || ElementBits == 16 || ElementBits == 32) {
+      os << ",#" << ElementBits;
+    }
+  }
+
   auto arm64Cc2String = [](AArch64CC_CondCode cc) {
     switch (cc) {
     case AArch64CC_EQ:

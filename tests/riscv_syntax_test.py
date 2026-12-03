@@ -20,7 +20,8 @@ class RiscvInstructionsTest(PPrinterTest):
     def test_retained_pcrel_spill_reload(self):
         """Only a proven anchor allows a different register after spill/reload."""
         for proof, same_register in (("exact", False), ("absent", False),
-                                     ("other", False), ("absent", True)):
+                                     ("other", False), ("absent", True),
+                                     ("spill", False), ("marker", False)):
             for padding in (0, 64):
                 with self.subTest(proof=proof, same_register=same_register, padding=padding):
                     ir, module = create_test_module(
@@ -53,10 +54,15 @@ class RiscvInstructionsTest(PPrinterTest):
                     for block in (load, store):
                         text.symbolic_expressions[block.offset] = gtirb.SymAddrConst(
                             0, anchor, {attrs.LO, attrs.PCREL})
-                    if proof != "absent":
+                    if proof == "spill":
+                        module.aux_data["riscvSpilledPcrelAnchors"] = gtirb.AuxData(
+                            {high.address}, "set<uint64_t>")
+                    elif proof == "marker":
+                        gtirb.Symbol(".L_riscv_spill_proof", payload=high, module=module)
+                    elif proof != "absent":
                         module.aux_data["riscvRelocationBackedPcrelAnchors"] = gtirb.AuxData(
                             {anchor if proof == "exact" else target}, "set<UUID>")
-                    if proof != "exact" and not same_register:
+                    if proof in ("absent", "other") and not same_register:
                         with self.assertRaises(subprocess.CalledProcessError) as failure:
                             run_asm_pprinter(ir)
                         self.assertIn(b"source register does not match AUIPC", failure.exception.output)
@@ -64,6 +70,33 @@ class RiscvInstructionsTest(PPrinterTest):
                         asm = ".option norvc\n" + run_asm_pprinter(ir)
                         self.assertIn("%pcrel_lo(retained_anchor)", asm)
                         self.assertEqual(self._run_static_assembly(asm, 64), 0)
+
+    def test_legacy_pcrel_spill_in_one_block(self):
+        # A narrow store, a stack adjustment, or a control transfer invalidates
+        # the local proof even when the same register is reloaded at the end.
+        cases = (("23305100", True), ("23205100", False),
+                 ("23305100 130181ff", False), ("23305100 6f004000", False))
+        for middle, expected in cases:
+            with self.subTest(middle=middle):
+                ir, module = create_test_module(
+                    gtirb.Module.FileFormat.ELF, gtirb.Module.ISA.ValidButUnsupported)
+                module.aux_data["archInfo"] = gtirb.AuxData(
+                    {"ISA": "RISCV64"}, "mapping<string,string>")
+                _, text = add_text_section(module, address=0x10000)
+                seq = bytes.fromhex("97020000 " + middle + " 03330100 03250300")
+                block = add_code_block(text, seq)
+                anchor = gtirb.Symbol("legacy_anchor", payload=block, module=module)
+                attrs = gtirb.SymbolicExpression.Attribute
+                text.symbolic_expressions[0] = gtirb.SymAddrConst(
+                    0, anchor, {attrs.HI, attrs.PCREL})
+                text.symbolic_expressions[len(seq) - 4] = gtirb.SymAddrConst(
+                    0, anchor, {attrs.LO, attrs.PCREL})
+                if expected:
+                    self.assertIn("%pcrel_lo(legacy_anchor)", run_asm_pprinter(ir))
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError) as failure:
+                        run_asm_pprinter(ir)
+                    self.assertIn(b"source register does not match AUIPC", failure.exception.output)
 
     def _run_static_assembly(self, asm, bits):
         tools = ("riscv64-linux-gnu-as", "riscv64-linux-gnu-ld",

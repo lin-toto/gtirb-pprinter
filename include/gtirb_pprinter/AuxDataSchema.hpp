@@ -17,6 +17,7 @@
 
 #include <gtirb/gtirb.hpp>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -28,6 +29,13 @@
 
 namespace gtirb {
 namespace schema {
+
+/// \brief AUIPC addresses whose PC-relative LO register was proven by the
+/// producer's stack dataflow (the base may differ from the AUIPC destination).
+struct RiscvSpilledPcrelAnchors {
+  static constexpr const char* Name = "riscvSpilledPcrelAnchors";
+  typedef std::set<uint64_t> Type;
+};
 
 /// \brief Auxiliary data covering data object encoding specifiers.
 struct Encodings {

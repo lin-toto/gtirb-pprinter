@@ -58,6 +58,7 @@ void registerAuxDataTypes() {
   gtirb::AuxDataContainer::registerAuxDataType<ElfStackExec>();
   gtirb::AuxDataContainer::registerAuxDataType<ElfStackSize>();
   gtirb::AuxDataContainer::registerAuxDataType<ElfSoname>();
+  gtirb::AuxDataContainer::registerAuxDataType<RiscvSpilledPcrelAnchors>();
 }
 
 void registerPrettyPrinters() {

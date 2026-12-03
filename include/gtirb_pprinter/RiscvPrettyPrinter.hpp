@@ -53,6 +53,9 @@ protected:
   void collectTargetLabels();
   void collectLocalBranchLabels();
   void validatePcrelAnchors() const;
+  bool loBaseFromSpill(const gtirb::ByteInterval& Interval, uint64_t Begin,
+                       uint64_t End, unsigned Source,
+                       unsigned HighRd) const;
   void collectInteriorCodeSymbols();
   std::string getLocalBranchLabel(gtirb::Addr Target) const;
   std::string getLongBranchSkipLabel(gtirb::Addr Address) const;

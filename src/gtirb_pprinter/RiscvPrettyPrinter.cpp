@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "RiscvPrettyPrinter.hpp"
+#include "AuxDataSchema.hpp"
 #include "CapstoneCompat.hpp"
 #include "StringUtils.hpp"
 
@@ -17,6 +18,7 @@
 #include <capstone/riscv.h>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -509,6 +511,19 @@ void RiscvPrettyPrinter::validatePcrelAnchors() const {
         Insn, [](cs_insn* I) { cs_free(I, 1); });
   };
 
+  const auto* SpilledAnchors =
+      module.getAuxData<gtirb::schema::RiscvSpilledPcrelAnchors>();
+  std::set<uint64_t> Proven;
+  if (SpilledAnchors) {
+    Proven = *SpilledAnchors;
+  }
+  for (const auto& Sym : module.symbols()) {
+    if (Sym.getAddress() &&
+        Sym.getName().compare(0, 15, ".L_riscv_spill_") == 0) {
+      Proven.insert(static_cast<uint64_t>(*Sym.getAddress()));
+    }
+  }
+
   // Pair identity belongs to the IR producer/rewriter. A nearby AUIPC using
   // the same register may be on another CFG path and is not a valid repair.
   for (auto SEE : module.symbolic_expressions()) {
@@ -568,17 +583,93 @@ void RiscvPrettyPrinter::validatePcrelAnchors() const {
                                SAC->Sym->getName());
     }
     const cs_riscv& HighDetail = HighInsn->detail->riscv;
-    // Retained ELF pairs can spill/reload the AUIPC value into another register.
-    // Only complete, producer-proven groups may relax register equality.
     if (HighDetail.op_count < 1 ||
         HighDetail.operands[0].type != RISCV_OP_REG ||
-        Source == RISCV_REG_X0 ||
-        (Source != HighDetail.operands[0].reg &&
-         !(RelocationBacked && RelocationBacked->count(SAC->Sym->getUUID())))) {
+        Source == RISCV_REG_X0) {
+      throw std::runtime_error("RISC-V PC-relative LO source register does not match AUIPC: " +
+                               SAC->Sym->getName());
+    }
+    const bool Listed =
+        SAC->Sym->getAddress() &&
+        Proven.count(static_cast<uint64_t>(*SAC->Sym->getAddress())) != 0;
+    if (Source != HighDetail.operands[0].reg && !Listed &&
+        !(RelocationBacked && RelocationBacked->count(SAC->Sym->getUUID())) &&
+        !(Interval == SEE.getByteInterval() && !SAC->Sym->getAtEnd() &&
+          SEE.getOffset() >= Offset &&
+          SEE.getOffset() - Offset < Anchor->getSize() &&
+          loBaseFromSpill(*Interval, Offset + HighInsn->size, SEE.getOffset(),
+                          Source, HighDetail.operands[0].reg))) {
       throw std::runtime_error("RISC-V PC-relative LO source register does not match AUIPC: " +
                                SAC->Sym->getName());
     }
   }
+}
+
+bool RiscvPrettyPrinter::loBaseFromSpill(
+    const gtirb::ByteInterval& Interval, uint64_t Begin,
+    uint64_t End, unsigned Source, unsigned HighRd) const {
+  // For older IR with no producer proof, accept only a complete register copy
+  // or full-width stack round trip in the same basic block. A branch, a stack
+  // adjustment, an aliasing store or an undecoded byte breaks this proof.
+  if (Begin >= End || End > Interval.getInitializedSize() ||
+      HighRd == RISCV_REG_X0 || HighRd == RISCV_REG_X2) {
+    return false;
+  }
+  cs_insn* Insns = nullptr;
+  const size_t Count = cs_disasm(this->csHandle,
+      Interval.rawBytes<uint8_t>() + Begin, End - Begin, Begin, 0, &Insns);
+  std::unique_ptr<cs_insn, std::function<void(cs_insn*)>> FreeInsn(
+      Insns, [Count](cs_insn* I) { cs_free(I, Count); });
+  if (!Count || Insns[Count - 1].address + Insns[Count - 1].size != End) {
+    return false;
+  }
+  const bool Is64 = getModuleISA(module) == "riscv64";
+  const unsigned Width = Is64 ? 8 : 4;
+  std::set<unsigned> Page{HighRd};
+  std::set<int64_t> Slots;
+  for (size_t I = 0; I < Count; ++I) {
+    const auto& Inst = Insns[I];
+    const auto& Detail = Inst.detail->riscv;
+    const auto* Op = Detail.operands;
+    if (Detail.op_count < 2 || Op[0].type != RISCV_OP_REG) {
+      return false;
+    }
+    const unsigned Reg = Op[0].reg;
+    const bool Store = Is64 ?
+        Inst.id == RISCV_INS_SD || Inst.id == RISCV_INS_C_SDSP :
+        Inst.id == RISCV_INS_SW || Inst.id == RISCV_INS_C_SWSP;
+    const bool Load = Is64 ?
+        Inst.id == RISCV_INS_LD || Inst.id == RISCV_INS_C_LDSP :
+        Inst.id == RISCV_INS_LW || Inst.id == RISCV_INS_C_LWSP;
+    bool CarriesPage;
+    if ((Store || Load) && Detail.op_count == 2 &&
+        Op[1].type == RISCV_OP_MEM && Op[1].mem.base == RISCV_REG_X2 &&
+        Op[1].mem.disp % Width == 0) {
+      const int64_t Slot = Op[1].mem.disp;
+      if (Store) {
+        if (Page.count(Reg))
+          Slots.insert(Slot);
+        else
+          Slots.erase(Slot);
+        continue;
+      }
+      CarriesPage = Slots.count(Slot) != 0;
+    } else if (Op[1].type == RISCV_OP_REG &&
+               ((Inst.id == RISCV_INS_C_MV && Detail.op_count == 2) ||
+                (Inst.id == RISCV_INS_ADDI && Detail.op_count == 3 &&
+                 Op[2].type == RISCV_OP_IMM && Op[2].imm == 0))) {
+      CarriesPage = Page.count(Op[1].reg) != 0;
+    } else {
+      return false;
+    }
+    if (Reg == RISCV_REG_X2)
+      return false;
+    if (Reg != RISCV_REG_X0 && CarriesPage)
+      Page.insert(Reg);
+    else
+      Page.erase(Reg);
+  }
+  return Page.count(Source) != 0;
 }
 
 void RiscvPrettyPrinter::collectLocalBranchLabels() {

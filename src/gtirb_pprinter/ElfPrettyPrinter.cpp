@@ -357,7 +357,7 @@ bool ElfPrettyPrinter::isSkippedEhFrameBeginSymbol(
 }
 
 const gtirb::Symbol* ElfPrettyPrinter::getSkippedEhFrameBeginSymbol() const {
-  for (const auto& Symbol : module.symbols()) {
+  for (const auto& Symbol : module.symbols_by_name()) {
     if (isSkippedEhFrameBeginSymbol(Symbol)) {
       return &Symbol;
     }

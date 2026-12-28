@@ -197,7 +197,7 @@ void ::gtirb_layout::fixIntegralSymbols(gtirb::Context& Ctx, gtirb::Module& M) {
   }
 
   std::vector<Symbol*> IntSyms;
-  for (auto& Sym : M.symbols()) {
+  for (auto& Sym : M.symbols_by_name()) {
     if (SymbolInfo) {
       auto It = SymbolInfo->find(Sym.getUUID());
       if (It != SymbolInfo->end() && std::get<4>(It->second) == ShnAbs)
@@ -403,9 +403,15 @@ static std::vector<ByteInterval*> toposort(Section& S) {
 /// one kind while the other kind still has stale index positions can leave the
 /// combined index unordered. Remove all entries before reinserting any; merely
 /// filtering false lookup results would still lose aliases missing from them.
+///
+/// The order of insertion decides in which order the names of one block are
+/// printed. Module::symbols() follows a hash of the symbols' memory addresses,
+/// which can change from run to run for large modules: their symbols lie in
+/// several memory regions, and the distance between these is random. So insert
+/// the symbols by name.
 static void rebuildSymbolIndex(Module& M) {
   std::vector<Symbol*> Symbols;
-  for (Symbol& Sym : M.symbols())
+  for (Symbol& Sym : M.symbols_by_name())
     Symbols.push_back(&Sym);
   for (Symbol* Sym : Symbols)
     M.removeSymbol(Sym);

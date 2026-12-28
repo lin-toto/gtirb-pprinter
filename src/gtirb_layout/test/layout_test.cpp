@@ -181,3 +181,35 @@ int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+TEST(Unit_Layout, namesOfOneBlockStayInOrder) {
+  // The names of one block are printed in the order of findSymbols. It must not
+  // depend on where the symbols lie in memory, so make them in another order
+  // and with other allocations between them.
+  Context C;
+  IR* Ir = IR::Create(C);
+  Module* M = Ir->addModule(C, "test");
+  ByteInterval* BI = M->addSection(C, ".test")->addByteInterval(C, 1000);
+  std::vector<CodeBlock*> Blocks;
+  for (uint64_t I = 0; I < 1000; ++I)
+    Blocks.push_back(BI->addBlock<CodeBlock>(C, I, 1));
+  std::vector<std::unique_ptr<char[]>> Gaps;
+  for (const char* Name : {"c", "a", "d", "b"}) {
+    for (CodeBlock* Block : Blocks)
+      M->addSymbol(C, Block, Name + std::to_string(Block->getOffset()));
+    Gaps.emplace_back(new char[1 << 22]);
+  }
+
+  layoutModule(C, *M);
+
+  std::vector<std::string> First;
+  for (CodeBlock* Block : Blocks) {
+    std::vector<std::string> Names;
+    for (Symbol& Sym : M->findSymbols(*Block))
+      Names.push_back(Sym.getName().substr(0, 1));
+    ASSERT_EQ(Names.size(), 4u);
+    if (First.empty())
+      First = Names;
+    EXPECT_EQ(Names, First) << "at " << Block->getOffset();
+  }
+}

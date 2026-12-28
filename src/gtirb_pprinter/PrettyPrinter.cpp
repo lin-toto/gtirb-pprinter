@@ -413,7 +413,9 @@ void PrettyPrinterBase::computeAmbiguousSymbols() {
   // unique names
   std::map<const std::string, std::multimap<gtirb::Addr, const gtirb::Symbol*>>
       SymbolsByNameAddr;
-  for (auto& S : module.symbols()) {
+  // By name: symbols() follows memory addresses, and the numbers given below
+  // follow this order.
+  for (auto& S : module.symbols_by_name()) {
     auto Addr = S.getAddress().value_or(gtirb::Addr(0));
     SymbolsByNameAddr[S.getName()].emplace(Addr, &S);
   }
@@ -1846,8 +1848,11 @@ bool CmpSymPtr::operator()(const gtirb::Symbol* A,
   auto B_kind = B->getKind();
   auto A_module = A->getModule();
   auto B_module = B->getModule();
-  return (std::tie(A_addr, A_name, A_kind, A_module, A) <
-          std::tie(B_addr, B_name, B_kind, B_module, B));
+  auto A_uuid = A->getUUID();
+  auto B_uuid = B->getUUID();
+  // The UUID, not the pointer, which changes from run to run.
+  return (std::tie(A_addr, A_name, A_kind, A_module, A_uuid) <
+          std::tie(B_addr, B_name, B_kind, B_module, B_uuid));
 }
 
 } // namespace gtirb_pprint

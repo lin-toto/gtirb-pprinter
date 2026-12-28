@@ -192,3 +192,39 @@
 # 1.3.0
 
   * Add preliminary ARM64 support.
+
+# Fork
+
+Differences between this fork and [GrammaTech/gtirb-pprinter](https://github.com/GrammaTech/gtirb-pprinter).
+
+RISC-V:
+
+  * Assembly for RV32 and RV64 ELF modules: PC-relative pairs, GOT, PLT, thread-local references, compressed
+    instructions, rounding modes, LEB128 differences.
+  * A lower half without its AUIPC is an error.
+
+AArch64:
+
+  * Instructions of optional extensions are printed as `.inst` if they have no symbolic operand.
+  * Modifiers for Local-Exec and Initial-Exec thread-local references.
+  * `.arch armv8.5-a+memtag` if `archInfo` lists the feature `mte`.
+
+x86:
+
+  * The original bytes for string instructions, multi-byte NOPs, INT1, INT3 and branches with a BND prefix.
+  * LOOP, LOOPE and LOOPNE reach targets at any distance.
+  * The operand-size prefix of x87 state instructions.
+
+ELF and layout:
+
+  * `.interp` is left out in the policies `dynamic` and `complete`.
+  * References to the start of `.eh_frame` work when the section is generated anew.
+  * A hidden global symbol keeps its name if local symbols have the same name.
+  * Symbols with absolute values and thread-local offsets do not move.
+
+Program:
+
+  * `--symbolic-expression-sidecar`.
+  * The exit code reports errors while printing. A code block that Capstone cannot decode completely is such an error.
+  * Capstone 6 (tested with 6.0.0-Alpha11) is required. The program does not start with another version than it was built
+    with. ARM32 output is wrong for some instructions, MIPS32 is not tested.
